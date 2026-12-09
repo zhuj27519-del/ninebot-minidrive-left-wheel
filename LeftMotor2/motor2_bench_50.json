@@ -1,0 +1,14 @@
+{
+  "phase4_zero": 2416,
+  "phase5_zero": 2433,
+  "zero_tolerance": 32,
+  "phase4_codes_per_amp": 50,
+  "phase5_codes_per_amp": 50,
+  "trip_milliamps": 20000,
+  "min_bus_adc": 2750,
+  "max_bus_adc": 3010,
+  "input1_rest": 0,
+  "input2_rest": 0,
+  "input1_test": 128,
+  "input2_test": 0
+}

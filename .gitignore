@@ -1,0 +1,4 @@
+*.bin
+*.elf
+*.o
+__pycache__/
