@@ -6,12 +6,14 @@ const labels = {idle:"车板已就绪", waiting:"等待车轮停稳", forward:"�
   "owner required":"这台手机尚未绑定", unavailable:"车板未应答", "drive failed":"驱动已中止"};
 let device, writer, pressed = null, serial = Promise.resolve(), renewal, watchdog, phase = "offline";
 let generation = 0;
+let beganAt = 0, lastFrameAt = 0, lastConfirmAt = 0, maxGap = 0;
 const say = value => { byId("status").textContent = value; };
 function write(text, currentGeneration = generation) {
   const target = writer;
   const send = async () => {
     if (!target || target !== writer || currentGeneration !== generation) return;
     const data = new TextEncoder().encode(text);
+    if (/^[HK][0-9a-f]{12}$/.test(text)) lastFrameAt = performance.now();
     if (target.writeValueWithResponse) await target.writeValueWithResponse(data);
     else await target.writeValue(data);
   };
@@ -19,7 +21,14 @@ function write(text, currentGeneration = generation) {
   serial = result.catch(() => {});
   return result;
 }
-function end(sendStop = true) {
+function end(sendStop = true, reason = "停止驱动") {
+  if (pressed !== null) {
+    const now = performance.now();
+    const timing = lastConfirmAt ? "，距末次确认 " + Math.round(now-lastConfirmAt) +
+      " ms，最长确认间隔 " + Math.round(maxGap) + " ms" : "，尚未收到续行确认";
+    byId("last-stop").textContent = "上次停止 · " + reason + "（长按 " +
+      ((now-beganAt)/1000).toFixed(1) + " 秒" + timing + "）";
+  }
   generation++;
   pressed = null;
   clearTimeout(renewal);
@@ -35,7 +44,7 @@ function end(sendStop = true) {
 }
 function armWatchdog() {
   clearTimeout(watchdog);
-  watchdog = setTimeout(() => { end(); say("确认超时，请松手重试"); }, 420);
+  watchdog = setTimeout(() => { end(true,"手机等待确认超时"); say("确认超时，请松手重试"); }, 420);
 }
 function notify(event) {
   const value = new TextDecoder().decode(event.target.value).trim();
@@ -47,22 +56,29 @@ function notify(event) {
     armWatchdog();
     clearTimeout(renewal);
     const g = generation;
+    const now = performance.now();
+    if (!start) {
+      if (lastConfirmAt) maxGap = Math.max(maxGap, now-lastConfirmAt);
+      lastConfirmAt = now;
+    }
     renewal = setTimeout(() => {
       if (g !== generation || pressed === null || document.hidden) return;
-      write((start ? "H" : "K") + value.slice(1), g).catch(() => end());
-    }, start ? 0 : 55);
+      write((start ? "H" : "K") + value.slice(1), g).catch(() => {
+        if (g === generation) end(true,"蓝牙写入失败");
+      });
+    }, start ? 0 : Math.max(0, 55 - (now-lastFrameAt)));
     if (!start) say("按住中 · 松手停止");
     return;
   }
   if (value === "idle" && phase === "starting") return;
-  if (pressed !== null) end();
+  if (pressed !== null) end(true,"收到状态 " + value);
   phase = value;
   up.disabled = phase !== "idle";
   say(labels[value] || value);
 }
 function disconnected() {
   writer = null;
-  end(false);
+  end(false,"蓝牙断开");
   phase = "offline";
   byId("connect").disabled = false;
   byId("stop").disabled = true;
@@ -94,11 +110,14 @@ byId("connect").onclick = async () => {
 function begin(id) {
   if (phase !== "idle" || pressed !== null || !writer || document.hidden) return;
   pressed = id;
+  beganAt = performance.now();
+  lastConfirmAt = lastFrameAt = maxGap = 0;
   phase = "starting";
   generation++;
   up.setAttribute("aria-pressed","true");
   armWatchdog();
-  write("READY").catch(() => end());
+  const g = generation;
+  write("READY",g).catch(() => { if (g === generation) end(true,"启动请求写入失败"); });
 }
 up.onpointerdown = e => {
   if (!e.isPrimary || e.button !== 0 || up.disabled) return;
@@ -107,16 +126,17 @@ up.onpointerdown = e => {
 up.onpointermove = e => {
   if (pressed !== e.pointerId) return;
   const r=up.getBoundingClientRect();
-  if (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom) end();
+  if (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom) end(true,"手指滑出按钮");
 };
 up.onpointerup = up.onpointercancel = up.onlostpointercapture = e => {
-  if (pressed === e.pointerId) end();
+  if (pressed === e.pointerId) end(true, e.type === "pointerup" ? "手指松开" :
+    (e.type === "pointercancel" ? "系统取消触摸" : "失去触摸捕获"));
 };
 up.oncontextmenu = e => e.preventDefault();
 up.onkeydown = e => { if ([" ","Enter"].includes(e.key)) { e.preventDefault(); if(!e.repeat) begin("key"); } };
-up.onkeyup = () => { if (pressed === "key") end(); };
+up.onkeyup = () => { if (pressed === "key") end(true,"按键松开"); };
 byId("stop").onclick = () => end();
-function leave() { if (pressed !== null) end(); }
+function leave() { if (pressed !== null) end(true,"页面失去焦点或进入后台"); }
 window.addEventListener("blur",leave);
 window.addEventListener("pagehide",leave);
 document.addEventListener("visibilitychange",() => { if (document.hidden) leave(); });

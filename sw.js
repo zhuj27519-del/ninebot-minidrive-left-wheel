@@ -1,9 +1,9 @@
-const cacheName = "ninebot-ble-hold-v1";
+const cacheName = "ninebot-ble-hold-v2";
 const scope = self.registration.scope;
 const index = new URL("index.html",scope).href;
 const script = new URL("control.js",scope).href;
 self.addEventListener("install", event => event.waitUntil(
-  caches.open(cacheName).then(cache => cache.addAll([index,script])).then(() => self.skipWaiting())
+  caches.open(cacheName).then(cache => cache.addAll([index,script].map(url => new Request(url,{cache:"reload"})))).then(() => self.skipWaiting())
 ));
 self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
 self.addEventListener("fetch",event => {
