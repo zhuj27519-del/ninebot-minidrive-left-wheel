@@ -1,0 +1,10 @@
+[Unit]
+Description=Ninebot hotspot control page
+
+[Socket]
+ListenStream=10.42.17.1:80
+BindToDevice=wlP1p1s0
+FreeBind=yes
+
+[Install]
+WantedBy=sockets.target

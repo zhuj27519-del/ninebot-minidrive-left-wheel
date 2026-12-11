@@ -1,0 +1,10 @@
+[Unit]
+Description=Headless Ninebot hotspot fallback
+
+[Timer]
+OnBootSec=75s
+OnUnitInactiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

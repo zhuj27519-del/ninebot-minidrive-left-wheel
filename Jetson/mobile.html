@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#153d38">
+<title>九号小车 · 遥控</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf3ee;color:#142e2a;font:16px/1.5 system-ui,"Microsoft YaHei",sans-serif}
+main{min-height:100svh;max-width:460px;margin:auto;padding:clamp(24px,6vh,54px) 22px max(24px,env(safe-area-inset-bottom))}
+h1{font-size:32px;letter-spacing:-1px;margin:0 0 8px}#status{min-height:52px;font-weight:550;color:#34534c;margin:0 0 22px}
+.pad{display:grid;gap:12px}button{display:flex;justify-content:center;align-items:center;gap:20px;width:100%;min-height:clamp(84px,15vh,126px);border:0;border-radius:20px;background:#175346;color:white;font:700 28px/1 system-ui;touch-action:manipulation;cursor:pointer}
+button:active{transform:scale(.98)}button:focus-visible{outline:4px solid #d29c12;outline-offset:3px}button:disabled{opacity:.38;cursor:default}
+#stop{background:#a33428}i{display:block;width:23px;height:23px;border-top:6px solid;border-left:6px solid;transform:rotate(45deg) translate(3px,3px)}
+#reverse i{transform:rotate(225deg) translate(3px,3px)}#stop i{width:22px;height:22px;border:0;background:currentColor;transform:none;border-radius:3px}
+small{display:block;margin:18px 2px;color:#456058;font-size:14px}
+</style>
+<main>
+<h1>小车遥控</h1>
+<p id="status" role="status" aria-live="polite">正在连接车板…</p>
+<div class="pad">
+<button id="forward" disabled><i aria-hidden="true"></i>前进</button>
+<button id="stop"><i aria-hidden="true"></i>停止</button>
+<button id="reverse" disabled><i aria-hidden="true"></i>后退</button>
+</div>
+<small>点一次移动 0.5 秒；点停止可提前结束驱动。</small>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const messages={idle:"已就绪",waiting:"等待车板就绪或车轮停稳",armed:"车板已使能",
+forward:"正在前进",reverse:"正在后退",stopping:"正在停止",busy:"正在读取状态",
+no_ack:"未收到运动固件应答，请检查车板固件和供电",no_port:"未找到车板串口，请检查 USB 连接",
+unconfirmed:"车板尚未确认，请检查连接",refresh:"正在更新车板状态",offline:"手机未连上控制页"};
+let ticket=null, epoch=0, pending=false, polling=false;
+function show(s){
+  ticket=s.state==="idle" && s.ticket ? s.ticket : null;
+  const ready=Boolean(ticket) && !pending;
+  el("forward").disabled=el("reverse").disabled=!ready;
+  const text=s.state==="fault"?"车板保护停机 · 故障 "+s.fault:messages[s.state]||messages.unconfirmed;
+  if(el("status").textContent!==text) el("status").textContent=text;
+}
+async function call(path,opts={}){
+  const ctrl=new AbortController(), timer=setTimeout(()=>ctrl.abort(),2500);
+  try{return await (await fetch(path,{...opts,signal:ctrl.signal,cache:"no-store"})).json()}
+  finally{clearTimeout(timer)}
+}
+async function poll(){
+  if(polling||pending||document.hidden)return;
+  polling=true;const id=epoch;
+  try{const s=await call("/status");if(epoch===id)show(s)}
+  catch{if(epoch===id)show({state:"offline"})}
+  finally{polling=false}
+}
+async function act(cmd){
+  if(cmd!=="stop" && (!ticket||pending))return;
+  const key=ticket||"", id=++epoch; pending=true;
+  show({state:cmd==="stop"?"stopping":cmd});
+  try{const s=await call("/"+cmd,{method:"POST",headers:{"X-Ninebot-Control":"1","X-Ready":key}});
+      if(epoch===id)show(s)}
+  catch{if(epoch===id)show({state:"unconfirmed"})}
+  finally{if(epoch===id){pending=false;setTimeout(poll,250)}}
+}
+for(const cmd of ["forward","stop","reverse"])el(cmd).onclick=()=>act(cmd);
+document.addEventListener("visibilitychange",()=>{if(document.hidden){++epoch;pending=false;show({state:"refresh"})}else poll()});
+poll();setInterval(poll,900);
+</script>
+</html>

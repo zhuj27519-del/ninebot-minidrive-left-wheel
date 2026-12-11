@@ -1,0 +1,19 @@
+[Unit]
+Description=Ninebot iPhone Bluetooth LE controls
+After=bluetooth.service
+Requires=bluetooth.service
+PartOf=bluetooth.service
+
+[Service]
+User=nvidia
+SupplementaryGroups=dialout bluetooth
+ExecStart=/usr/bin/python3 -B /opt/ninebot-phone/ble_remote.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

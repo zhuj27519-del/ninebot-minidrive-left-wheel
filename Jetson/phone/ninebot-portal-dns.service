@@ -1,0 +1,9 @@
+[Unit]
+Description=DHCP and captive portal DNS for the Ninebot access point
+After=NetworkManager.service
+
+[Service]
+ExecCondition=/opt/ninebot-phone/ap-event check
+ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/opt/ninebot-phone/portal-dns.conf
+Restart=on-failure
+RestartSec=2

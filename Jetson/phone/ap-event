@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+iface=wlP1p1s0
+uuid=$(nmcli -g connection.uuid connection show Ninebot-Car)
+case "${1:-}" in
+    check)
+        [ "$(nmcli -g GENERAL.CON-UUID dev show "$iface")" = "$uuid" ] &&
+            ip -4 -o addr show dev "$iface" | grep -q ' 10\.42\.17\.1/24 '
+        ;;
+    fallback)
+        # Do not interrupt an active or connecting Wi-Fi session.
+        case "$(LC_ALL=C nmcli -g GENERAL.STATE dev show "$iface")" in
+            '30 (disconnected)') nmcli --wait 25 connection up uuid "$uuid" ifname "$iface" ;;
+        esac
+        ;;
+    "$iface")
+        case "${2:-}" in
+            up|reapply)
+                if [ "${CONNECTION_UUID:-}" = "$uuid" ]; then
+                    systemctl --no-block start ninebot-portal-dns.service
+                else
+                    systemctl --no-block stop ninebot-portal-dns.service
+                fi ;;
+            down)
+                if [ "${CONNECTION_UUID:-}" = "$uuid" ]; then
+                    systemctl --no-block stop ninebot-portal-dns.service
+                fi ;;
+        esac ;;
+esac

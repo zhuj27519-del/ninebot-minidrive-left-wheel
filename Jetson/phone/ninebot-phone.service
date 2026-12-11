@@ -1,0 +1,12 @@
+[Unit]
+Description=Ninebot phone controls
+Requires=ninebot-phone.socket
+
+[Service]
+User=nvidia
+SupplementaryGroups=dialout
+ExecStart=/usr/bin/python3 -B /opt/ninebot-phone/mobile.py
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

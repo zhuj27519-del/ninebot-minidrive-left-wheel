@@ -1,6 +1,8 @@
-# Ninebot Min_Driv V1.B 单左轮台架实验
+# Ninebot Min_Driv V1.B 电机与蓝牙遥控实验
 
-面向 STM32F103 的单左轮实验固件、霍尔测速和日志读取工具。驱动程序根据三路霍尔信号选择六步换相状态，通过 TIM1 调整三相 PWM。
+项目从左轮霍尔测速扩展到双轮驱动和 iPhone 蓝牙遥控。STM32F103 根据各轮霍尔信号进行六步换相，TIM1 驱动左轮，TIM8 驱动右轮。
+
+2026-12-11 的进度包含 UART4 实板验证、三秒开机版固件、Jetson 控制程序、iPhone 长按页面，以及约四秒停机的现场问题。[进度与待办](docs/2026-12-11.md) · [固件与校验值](firmware/2026-12-11/) · [手机控制页](https://zhuj27519-del.github.io/ninebot-minidrive-left-wheel/)
 
 ## 工程
 

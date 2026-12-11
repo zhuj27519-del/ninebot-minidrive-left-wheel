@@ -1,0 +1,7 @@
+[Unit]
+Description=Start the saved Ninebot hotspot if Wi-Fi remains disconnected
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ninebot-phone/ap-event fallback

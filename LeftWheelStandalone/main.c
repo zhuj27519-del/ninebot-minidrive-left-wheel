@@ -20,7 +20,8 @@ __asm__(".section .vectors,\"a\",%progbits\n"
 
 enum StopReason { CPU_FAULT=1, ADC_TIMEOUT, PWM_TIMEOUT, RESET_FAULT, HALL_INVALID,
                   ZERO_RANGE, HALL_MOVED, TIME_COMPLETE, BUS_RANGE,
-                  NO_EDGE=12, SPEED_LIMIT, NO_SPEED_REFERENCE };
+                  NO_EDGE=12, SPEED_LIMIT, NO_SPEED_REFERENCE,
+                  RIGHT_HALL_INVALID, RIGHT_NO_EDGE };
 #ifdef VERIFY_DRIVE
 #include "verify_drive.h"
 #endif
@@ -30,13 +31,25 @@ enum StopReason { CPU_FAULT=1, ADC_TIMEOUT, PWM_TIMEOUT, RESET_FAULT, HALL_INVAL
 #define TRACE(field, value) ((void)(value))
 #endif
 static void halt(enum StopReason reason) __attribute__((noreturn));
-static void halt(enum StopReason reason) {
+#ifdef REMOTE_CONTROL
+static void remote_fault(enum StopReason reason) __attribute__((noreturn));
+#endif
+static void bridges_off(void) {
     TIM1->BDTR &= ~TIM_BDTR_MOE;
+#ifdef DUAL_BENCH
+    TIM8->BDTR &= ~TIM_BDTR_MOE;
+#endif
+}
+static void halt(enum StopReason reason) {
+    bridges_off();
     __DSB();
 #ifdef STOP_LOG
     if (reason != CPU_FAULT) save_stop(reason);
 #else
     (void)reason;
+#endif
+#ifdef REMOTE_CONTROL
+    if (reason!=CPU_FAULT) remote_fault(reason);
 #endif
     for (;;) IWDG->KR = 0xaaaa;
 }
@@ -48,6 +61,28 @@ static void pin(GPIO_TypeDef *port, unsigned n, unsigned mode) {
     *reg = (*reg & ~(15u << shift)) | (mode << shift);
 }
 
+#ifdef REMOTE_CONTROL
+#include "remote_control.h"
+static void remote_fault(enum StopReason reason) {
+    remote.state='X';
+    remote.reason=(uint8_t)reason;
+    for (;;) {
+        remote_poll();
+        IWDG->KR=0xaaaa;
+    }
+}
+#endif
+
+static void configure_bridge(TIM_TypeDef *timer) {
+    timer->BDTR = TIM_BDTR_OSSI | TIM_BDTR_OSSR | 48u;
+    timer->ARR = PWM_PERIOD;
+    timer->CCR1 = timer->CCR2 = timer->CCR3 = PWM_PERIOD / 2;
+    timer->CCMR1 = 0x6868;
+    timer->CCMR2 = 0x68;
+    timer->CCER = 0x555;
+    timer->CR1 = TIM_CR1_CMS_0 | TIM_CR1_ARPE;
+    timer->EGR = TIM_EGR_UG;
+}
 static void setup(void) {
     RCC->APB2ENR |= RCC_APB2ENR_IOPAEN | RCC_APB2ENR_IOPBEN | RCC_APB2ENR_IOPCEN |
                     RCC_APB2ENR_TIM1EN | RCC_APB2ENR_ADC1EN;
@@ -68,21 +103,26 @@ static void setup(void) {
 
     /* Match the reference's PWM1, active-high complementary outputs and
        48-clock dead time. MOE stays clear throughout initialization. */
-    TIM1->BDTR = TIM_BDTR_OSSI | TIM_BDTR_OSSR | 48u;
-    TIM1->ARR = PWM_PERIOD;
-    TIM1->CCR1 = TIM1->CCR2 = TIM1->CCR3 = PWM_PERIOD / 2;
-    TIM1->CCMR1 = 0x6868;
-    TIM1->CCMR2 = 0x68;
-    TIM1->CCER = 0x555;
-    TIM1->CR1 = TIM_CR1_CMS_0 | TIM_CR1_ARPE;
-    TIM1->EGR = TIM_EGR_UG;
+    configure_bridge(TIM1);
     for (unsigned i=0; i<3; ++i) {
         pin(GPIOA,8+i,11);
         pin(GPIOB,13+i,11);
         pin(GPIOB,6+i,4); /* external Hall circuitry */
     }
+#ifdef DUAL_BENCH
+    RCC->APB2ENR |= RCC_APB2ENR_TIM8EN;
+    (void)RCC->APB2ENR;
+    configure_bridge(TIM8);
+    for (unsigned i=0; i<3; ++i) {
+        pin(GPIOC,6+i,11);
+        pin(GPIOA,i,4);
+    }
+    pin(GPIOA,7,11);
+    pin(GPIOB,0,11);
+    pin(GPIOB,1,11);
+    TIM8->CR1 |= TIM_CR1_CEN;
+#endif
     TIM1->CR1 |= TIM_CR1_CEN;
-    /* TIM8 and all six right-bridge alternate functions stay disabled. */
     pin(GPIOA,6,0); /* PA6 = ADC1_IN6, TIM1 DC-link sample in V1.B. */
     pin(GPIOC,1,0);
     pin(GPIOC,4,0);
@@ -110,6 +150,24 @@ static unsigned difference(unsigned a, unsigned b) {
     return a>b ? a-b : b-a;
 }
 static unsigned hall_code(void) { return (GPIOB->IDR >> 6) & 7; }
+
+/* A multi-bit jump needs two identical valid samples before driving again.
+   Only a subsequent adjacent transition counts as rotor motion. */
+enum HallUpdate { HALL_STEADY, HALL_EDGE, HALL_WAIT, HALL_RESYNC };
+static enum HallUpdate update_hall(unsigned hall, unsigned *previous, unsigned *pending) {
+    unsigned change=*previous ^ hall;
+    if (*pending || (change & (change-1u))) {
+        if (*pending!=hall) {
+            *pending=hall;
+            return HALL_WAIT;
+        }
+        *pending=0;
+        *previous=hall;
+        return HALL_RESYNC;
+    }
+    *previous=hall;
+    return change ? HALL_EDGE : HALL_STEADY;
+}
 static void next_frame(void) {
     /* Sample PC4/PC5 in the low-side conduction interval near counter top. */
     uint32_t t = DWT->CYCCNT;
@@ -119,14 +177,14 @@ static void next_frame(void) {
         if (DWT->CYCCNT-t > 8000) halt(PWM_TIMEOUT);
 }
 
-static void command(unsigned hall, int level) {
+static void command(TIM_TypeDef *timer, unsigned hall, int level) {
     static const int8_t phase[8][3] = {
         {0,0,0},{-1,0,1},{1,-1,0},{0,-1,1},
         {0,1,-1},{-1,1,0},{1,0,-1},{0,0,0}
     };
-    TIM1->CCR1 = PWM_PERIOD/2 + level*phase[hall][0];
-    TIM1->CCR2 = PWM_PERIOD/2 + level*phase[hall][1];
-    TIM1->CCR3 = PWM_PERIOD/2 + level*phase[hall][2];
+    timer->CCR1 = PWM_PERIOD/2 + level*phase[hall][0];
+    timer->CCR2 = PWM_PERIOD/2 + level*phase[hall][1];
+    timer->CCR3 = PWM_PERIOD/2 + level*phase[hall][2];
 }
 
 typedef struct { unsigned low, high, sum; } ZeroWindow;
@@ -136,6 +194,10 @@ static void add_zero_sample(ZeroWindow *window, unsigned code) {
     if (code > window->high) window->high=code;
     window->sum+=code;
 }
+
+#ifdef REMOTE_CONTROL
+static void drive_once(int direction);
+#endif
 
 void Reset_Handler(void) {
 #ifdef VERIFY_DRIVE
@@ -148,31 +210,72 @@ void Reset_Handler(void) {
     for (unsigned i=0; i<sizeof(trace)/sizeof(trace[0]); ++i) trace[i]=0;
 #endif
     setup();
+#ifdef REMOTE_CONTROL
+    remote_init();
+#endif
     /* Watchdog/soft resets after a fault must not schedule another run. */
     uint32_t flags = RCC->CSR;
     TRACE(RESET_CAUSE,flags>>24);
     RCC->CSR |= RCC_CSR_RMVF;
     if (flags & (RCC_CSR_IWDGRSTF | RCC_CSR_WWDGRSTF | RCC_CSR_SFTRSTF)) halt(RESET_FAULT);
+#ifdef REMOTE_CONTROL
+    for (;;) {
+        remote_poll();
+        IWDG->KR=0xaaaa;
+        if (remote_running()) {
+            drive_once(remote.state=='F' ? 1 : -1);
+            bridges_off();
+        }
+    }
+}
+
+static void drive_once(int direction) {
+#else
+    enum { direction=1 };
+#endif
     /* V1.B updates the DC-link offset on 2000 bridge-off PWM frames. */
+#ifndef REMOTE_CONTROL
     while (DWT->CYCCNT < DELAY - CORE_HZ/4) {}
+#endif
     unsigned dc_zero=2000;
     for (unsigned i=0; i<DC_ZERO_FRAMES; ++i) {
         next_frame();
+#ifdef REMOTE_CONTROL
+        remote_poll();
+        if (!remote_running()) return;
+        IWDG->KR=0xaaaa;
+#endif
         dc_zero=(dc_zero+adc(6))/2;
     }
     TRACE(DC_ZERO,dc_zero);
+#ifndef REMOTE_CONTROL
     while (DWT->CYCCNT < DELAY - CORE_HZ/10) {}
+#endif
     ZeroWindow pc4={4095,0,0}, pc5={4095,0,0};
+#ifdef DUAL_BENCH
+    unsigned right_previous=GPIOA->IDR & 7u;
+    if (!right_previous || right_previous==7) halt(RIGHT_HALL_INVALID);
+    unsigned right_pending=0;
+    uint32_t right_last_edge=DELAY;
+#endif
     unsigned previous=hall_code();
     TRACE(HALL,previous);
     if (previous==0 || previous==7) halt(HALL_INVALID);
     for (unsigned i=0; i<ZERO_SAMPLES; ++i) {
         next_frame();
+#ifdef REMOTE_CONTROL
+        remote_poll();
+        if (!remote_running()) return;
+        IWDG->KR=0xaaaa;
+#endif
         unsigned a=adc(14), b=adc(15);
         unsigned hall=hall_code();
         TRACE(A,a); TRACE(B,b); TRACE(HALL,hall);
         add_zero_sample(&pc4,a);
         add_zero_sample(&pc5,b);
+#ifdef DUAL_BENCH
+        if ((GPIOA->IDR & 7u)!=right_previous) halt(RIGHT_HALL_INVALID);
+#endif
         if (hall!=previous) halt(HALL_MOVED);
     }
     unsigned zero4=pc4.sum/ZERO_SAMPLES, zero5=pc5.sum/ZERO_SAMPLES;
@@ -188,7 +291,12 @@ void Reset_Handler(void) {
     IWDG->RLR=96;
     while (IWDG->SR) {}
     IWDG->KR=0xaaaa;
+#ifdef REMOTE_CONTROL
+    uint32_t last_edge=DWT->CYCCNT, last_step=last_edge;
+    right_last_edge=last_edge;
+#else
     uint32_t last_edge=DELAY, last_step=DELAY;
+#endif
     unsigned pending_hall=0, level=PWM_START;
 #ifdef SPEED_TEST_20S
     const uint32_t base_start=DELAY+4u*CORE_HZ, boost_start=DELAY+8u*CORE_HZ;
@@ -196,48 +304,60 @@ void Reset_Handler(void) {
 #endif
     for (;;) {
         next_frame();
+#ifdef REMOTE_CONTROL
+        remote_poll();
+        if (!remote_running()) return;
+#endif
         unsigned dc_raw=adc(6);
         unsigned dc_delta=difference(dc_raw,dc_zero);
         unsigned chop=dc_delta>DC_CHOP_LIMIT;
-        if (chop) TIM1->BDTR &= ~TIM_BDTR_MOE;
+        if (chop) bridges_off();
 #ifdef STOP_LOG
         if (dc_delta>trace[DC_PEAK]) trace[DC_PEAK]=(uint16_t)dc_delta;
         if (chop && trace[DC_CHOPS]<UINT16_MAX) ++trace[DC_CHOPS];
 #endif
         unsigned a=adc(14), b=adc(15), bus=adc(11), hall=hall_code();
         uint32_t now=DWT->CYCCNT;
-        unsigned change=previous^hall;
+#ifdef REMOTE_CONTROL
+        /* drive_once starts after arm and calibration. Use unsigned differences
+           for edge/ramp timing across any number of counter rollovers. */
+        const unsigned drive_enabled=1;
+#else
+        unsigned drive_enabled=(now>=DELAY);
+#endif
 #ifdef VERIFY_DRIVE
+        unsigned change=previous^hall;
         int window = verify_sample(now, level, dc_raw, !chop && !pending_hall &&
             (TIM1->BDTR & TIM_BDTR_MOE) && hall>=1 && hall<=6 &&
             !(change & (change-1u)));
 #endif
         TRACE(A,a); TRACE(B,b); TRACE(BUS,bus); TRACE(HALL,hall);
+#ifndef REMOTE_CONTROL
         if (now>=END) halt(TIME_COMPLETE);
+#endif
         if (bus<BUS_MIN || bus>BUS_MAX) halt(BUS_RANGE);
         if (hall==0 || hall==7) halt(HALL_INVALID);
-        if (pending_hall || (change & (change-1u))) {
 #ifdef SPEED_TEST_20S
-            speed_break_sequence();
+        unsigned last_hall=previous;
 #endif
-            /* A skipped sector can be a transient. Keep MOE off until the
-               same valid sector is sampled on two consecutive PWM frames. */
-            if (pending_hall!=hall) {
-                TIM1->BDTR &= ~TIM_BDTR_MOE;
-                pending_hall=hall;
-                level=PWM_START;
-                last_step=now;
-                command(hall,(int)level); /* preload while the bridge is off */
-                if (now>=DELAY && now-last_edge>=CORE_HZ*2/5) halt(NO_EDGE);
-                IWDG->KR=0xaaaa;
-                continue;
-            }
-            pending_hall=0;
-        } else if (change && now>=DELAY) {
+        enum HallUpdate left_update=update_hall(hall,&previous,&pending_hall);
+        unsigned wait_for_hall=left_update==HALL_WAIT;
+#ifdef DUAL_BENCH
+        unsigned right_hall=GPIOA->IDR & 7u;
+        if (!right_hall || right_hall==7) halt(RIGHT_HALL_INVALID);
+        enum HallUpdate right_update=update_hall(right_hall,&right_previous,&right_pending);
+        if (right_update==HALL_EDGE && drive_enabled) right_last_edge=now;
+        if (drive_enabled && now-right_last_edge>=CORE_HZ*2/5) halt(RIGHT_NO_EDGE);
+        wait_for_hall |= right_update==HALL_WAIT;
+#endif
+#ifdef SPEED_TEST_20S
+        if (left_update==HALL_WAIT || left_update==HALL_RESYNC) speed_break_sequence();
+#endif
+        if (left_update==HALL_EDGE && drive_enabled) {
             last_edge=now; /* only an adjacent transition proves rotor motion */
 #ifdef SPEED_TEST_20S
             if (trace[OUTPUT]) {
-                uint32_t period=speed_edge(previous,hall,now);
+                uint32_t period=speed_edge(last_hall,hall,now);
 #ifdef VERIFY_DRIVE
                 verify_period(window, now, period);
 #endif
@@ -250,8 +370,19 @@ void Reset_Handler(void) {
             }
 #endif
         }
-        previous=hall;
-        if (now>=DELAY) {
+        if (wait_for_hall) {
+            bridges_off();
+            level=PWM_START;
+            last_step=now;
+            command(TIM1,hall,direction*(int)level);
+#ifdef DUAL_BENCH
+            command(TIM8,right_hall,-direction*(int)level);
+#endif
+            if (drive_enabled && now-last_edge>=CORE_HZ*2/5) halt(NO_EDGE);
+            IWDG->KR=0xaaaa;
+            continue;
+        }
+        if (drive_enabled) {
             if (now-last_edge>=CORE_HZ*2/5) halt(NO_EDGE);
             if (chop) {
                 IWDG->KR=0xaaaa;
@@ -271,7 +402,12 @@ void Reset_Handler(void) {
                 ++level;
                 last_step=now;
             }
-            command(hall,(int)level);
+            command(TIM1,hall,direction*(int)level);
+#ifdef DUAL_BENCH
+            /* Forward hand-rotation traces have opposite Hall order. */
+            command(TIM8,right_hall,-direction*(int)level);
+            TIM8->BDTR |= TIM_BDTR_MOE;
+#endif
             TIM1->BDTR |= TIM_BDTR_MOE;
             TRACE(OUTPUT,(TIM1->BDTR & TIM_BDTR_MOE)!=0);
 #ifdef SPEED_TEST_20S
