@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#12362d">
+<title>小车蓝牙遥控</title>
+<style>
+*{box-sizing:border-box}body{background:#edf3ee;color:#19372d;margin:0;font:17px/1.5 system-ui,sans-serif}main{max-width:440px;margin:auto;padding:6vh 22px}
+h1{font-size:32px;margin:0 0 12px}p{min-height:1.5em}button{width:100%;border:0;border-radius:16px;font:650 21px system-ui;padding:16px;cursor:pointer}
+#connect{background:white;color:#12362d;border:1px solid #b6c6bb}#up,#stop{margin-top:12px;color:white;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#up{height:22vh;min-height:108px;background:#15513e;font-size:28px}#up[aria-pressed=true]{background:#0a3628}#stop{background:#943f35}button:disabled{opacity:.48}
+small{display:block;margin-top:18px;color:#476054}</style>
+<main><h1>小车蓝牙遥控</h1><p id="status" role="status">等待连接</p>
+<button id="connect">连接小车</button><button id="up" disabled aria-pressed="false">↑　按住前进</button>
+<button id="stop" disabled>停止驱动</button><small id="offline"></small></main>
+<script src="control.js"></script></html>
