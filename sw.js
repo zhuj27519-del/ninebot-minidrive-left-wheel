@@ -1,4 +1,4 @@
-const cacheName = "ninebot-ble-hold-v2";
+const cacheName = "ninebot-ble-hold-v4";
 const scope = self.registration.scope;
 const index = new URL("index.html",scope).href;
 const script = new URL("control.js",scope).href;
