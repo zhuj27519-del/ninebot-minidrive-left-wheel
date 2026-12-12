@@ -4,27 +4,38 @@
 <meta name="theme-color" content="#12362d">
 <title>小车蓝牙遥控</title>
 <style>
-*{box-sizing:border-box}body{background:#edf3ee;color:#19372d;margin:0;font:17px/1.5 system-ui,sans-serif}main{max-width:440px;margin:auto;padding:6vh 22px}
-h1{font-size:32px;margin:0 0 12px}p{min-height:1.5em}button{width:100%;border:0;border-radius:16px;font:650 21px system-ui;padding:16px;cursor:pointer}
-#connect{background:white;color:#12362d;border:1px solid #b6c6bb}
+*{box-sizing:border-box}body{background:#edf3ee;color:#19372d;margin:0;font:16px/1.45 system-ui,sans-serif}
+main{max-width:480px;margin:auto;padding:16px 16px 28px}
+header{display:flex;align-items:center;justify-content:space-between}
+h1{font-size:22px;margin:0}p{margin:6px 0 12px;min-height:1.45em}
+button{width:100%;border:0;border-radius:15px;font:650 20px system-ui;padding:12px;cursor:pointer}
+#connect{width:auto;font-size:16px;background:white;color:#12362d;border:1px solid #b6c6bb;padding:10px 16px}
 #up,#down,#stop{margin-top:12px;color:white;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-#up,#down{height:clamp(92px,16vh,150px);background:#15513e;font-size:26px}
+#up,#down{height:clamp(66px,11vh,110px);background:#15513e;font-size:26px}
 #down{background:#30546c}button[aria-pressed=true]{filter:brightness(.72)}
 #stop{background:#943f35}button:disabled{opacity:.48}
-main{padding:18px 18px 26px}h1{font-size:24px;margin:0}p{margin:6px 0 12px}
-#up,#down{height:clamp(76px,12vh,120px)}#connect,#stop{padding:12px}
-dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:#d1e1d9;border-radius:14px;overflow:hidden;margin:12px 0}
-dl div{background:#fff;padding:8px 12px}dt,small,details{font-size:14px;color:#476054}
+dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:#d1e1d9;border-radius:16px;overflow:hidden;margin:0}
+dl div{background:#fff;padding:7px 12px}dt,small,details{font-size:14px;color:#476054}
 dd{margin:0;font-size:18px;font-weight:650;font-variant-numeric:tabular-nums}
+.speed{background:#123e32;color:white;padding:12px}
+.speed dt{color:#cce5da}.speed dd{font-size:clamp(30px,8.6vw,40px);line-height:1.2;letter-spacing:-.03em}
+.speed:first-child dd{color:#a2f4be}
+.freq{font-size:13px;font-weight:450;color:#52685e}
+#right-note{font-size:12px}
+#clear-peak{background:white;color:#15513e;border:1px solid #b6c6bb;font-size:15px;padding:10px;margin-top:10px}
+#bus,#board-stop{font-size:clamp(13px,3.8vw,16px)}
+@media(max-height:700px){main{padding:8px 12px 20px}dl div{padding:5px 10px}#up,#down,#stop{margin-top:8px}p{margin:4px 0 8px}}
 small,details{display:block;margin-top:10px}summary{cursor:pointer}
 #calibrate{padding:10px;font-size:17px;background:white;color:#19372d;border:1px solid #b6c6bb}
-#board-stop{font-size:15px}#last-stop:empty{display:none}
+#last-stop:empty{display:none}
 </style>
-<main><h1>小车蓝牙遥控</h1><p id="status" role="status">等待连接</p>
-<button id="connect">连接小车</button>
+<main><header><h1>小车蓝牙遥控</h1><button id="connect">连接小车</button></header>
+<p id="status" role="status">等待连接</p>
 <dl>
-<div><dt>左轮</dt><dd id="left">—</dd></div>
-<div><dt>右轮</dt><dd id="right">—</dd></div>
+<div class="speed"><dt>实时车速 · km/h</dt><dd id="speed">—</dd></div>
+<div class="speed"><dt>最高车速 · km/h</dt><dd id="peak">—</dd></div>
+<div><dt>左轮</dt><dd id="left">—</dd><dd class="freq" id="left-hz">—</dd></div>
+<div><dt>右轮 <span id="right-note">· 暂按 90 次/圈</span></dt><dd id="right">—</dd><dd class="freq" id="right-hz">—</dd></div>
 <div><dt>母线电压 · 较空载</dt><dd id="bus">—</dd></div>
 <div><dt>电流偏差 · PA6</dt><dd id="current">—</dd></div>
 <div><dt>PWM 幅值</dt><dd id="pwm">—</dd></div>
@@ -34,10 +45,12 @@ small,details{display:block;margin-top:10px}summary{cursor:pointer}
 <button id="stop" disabled>停止驱动</button>
 <button id="down" disabled aria-pressed="false">↓　按住倒车</button>
 <small id="last-stop" aria-live="polite"></small>
+<small>按 24 cm 轮径和两轮平均转速估算，倒车也显示正值。最高值记录本次连接期间驱动时的采样速度。</small>
+<button id="clear-peak" disabled>清零最高车速</button>
 <details><summary>自动测每圈霍尔数 · 换算 RPM</summary>
-<p>架空两轮，等车轮停稳。点开始后，照着轮胎标记用手把每个轮子各转一整圈，再点完成。可以分开测两轮。</p>
-<p>测量前显示电频率 Hz。母线显示 ADC 码和相对空载的变化，电流显示相对自动零点的偏差码。</p>
+<p>架稳车身，隔离电机动力并保留霍尔供电。轮胎标记对准固定参照点，点开始后手转整整一圈，再点完成。可以分开测两轮。</p>
+<p>手机保存的标定优先。默认左轮每圈 90 次，右轮暂按 90 次。母线和电流显示 ADC 码。</p>
 <button id="calibrate" disabled>开始计数</button>
-<small id="cal-result">测量前显示电频率。电压和电流显示 ADC 码。</small>
+<small id="cal-result">连接后显示标定值。</small>
 </details><small id="offline"></small></main>
 <script src="control.js"></script></html>

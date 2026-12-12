@@ -24,6 +24,38 @@ function describe(value) {
 const calibrate = byId("calibrate");
 let sampleTimer, latest, baseline, idleBus, finishing = false;
 let counts = [0,0];
+const circumferenceM = Math.PI * 0.24;
+const edgesPerTurn = i => counts[i] || 90;
+let peakKmh = null;
+function resetPeak() {
+  peakKmh = null;
+  byId("peak").textContent = "—";
+  byId("clear-peak").disabled = true;
+}
+byId("clear-peak").onclick = () => { if (pressed === null) resetPeak(); };
+function showSpeed(word, driving) {
+  const rpm = ["left","right"].map((id,i) => {
+    const raw = word(1 + 2*i);
+    const valid = raw !== 65535;
+    const hz = raw / 100;
+    const value = hz * 360 / edgesPerTurn(i);
+    byId(id).textContent = valid ? value.toFixed(1) + " RPM" : "测量中";
+    byId(id+"-hz").textContent = valid ? hz.toFixed(2) + " Hz" : "—";
+    return valid ? value : null;
+  });
+  byId("right-note").textContent = counts[1] ? "" : "· 暂按 90 次/圈";
+  if (rpm.includes(null)) {
+    byId("speed").textContent = "—";
+    return;
+  }
+  const kmh = (rpm[0]+rpm[1]) / 2 * circumferenceM * 60 / 1000;
+  byId("speed").textContent = kmh.toFixed(2);
+  if (driving && (peakKmh === null || kmh > peakKmh)) {
+    peakKmh = kmh;
+    byId("peak").textContent = kmh.toFixed(2);
+  }
+  byId("clear-peak").disabled = peakKmh === null || pressed !== null;
+}
 function calibrationKey() {
   return "ninebot.hall.v1." + device.id;
 }
@@ -34,7 +66,8 @@ function loadCalibration() {
     if (Array.isArray(saved) && saved.length===2 &&
         saved.every(n => Number.isInteger(n) && n>=0 && n<=32768 && n%6===0)) counts = saved;
   } catch {}
-  byId("cal-result").textContent = "每圈霍尔跳变 · 左 " + (counts[0] || "待测") + "　右 " + (counts[1] || "待测");
+  resetPeak();
+  byId("cal-result").textContent = "每圈霍尔跳变 · 左 " + edgesPerTurn(0) + "　右 " + (counts[1] || "90（暂估）");
 }
 function cancelMeasurement() {
   if (baseline) byId("cal-result").textContent = "测量中断，请停稳后重新计数";
@@ -48,7 +81,7 @@ function clearReadings() {
   clearTimeout(sampleTimer);
   cancelMeasurement();
   calibrate.disabled = true;
-  for (const id of ["left","right","bus","current","pwm","board-stop"]) byId(id).textContent = "—";
+  for (const id of ["speed","left","right","left-hz","right-hz","bus","current","pwm","board-stop"]) byId(id).textContent = "—";
 }
 calibrate.onclick = () => {
   if (!latest || pressed !== null) return;
@@ -69,6 +102,7 @@ function measureTurn(sample) {
     if (sample.errors[i]!==baseline.errors[i]) return side+"轮跳变异常，请重测";
     if (!edges) return side+"轮未转";
     if (edges%6) return side+"轮 "+edges+" 次，请对齐标记重测";
+    if (edges !== edgesPerTurn(i)) resetPeak();
     counts[i] = edges;
     return side+"轮 "+edges+" 次/圈";
   });
@@ -83,13 +117,7 @@ function showSample(data) {
   if (data.getUint8(9) || pressed !== null) cancelMeasurement();
   if (finishing) measureTurn(latest);
   calibrate.disabled = pressed !== null || phase !== "idle";
-  for (const [i,id] of ["left","right"].entries()) {
-    const raw = word(1+2*i);
-    const hz = raw/100;
-    let display = hz.toFixed(2)+" Hz";
-    if (counts[i]) display = (hz*360/counts[i]).toFixed(1)+" RPM";
-    byId(id).textContent = raw===65535 ? "测量中" : display;
-  }
+  showSpeed(word, data.getUint8(9) > 0);
   const code = n => n===65535 ? "—" : n+" 码";
   const bus = word(5);
   if (phase==="idle" && !baseline && bus>0 && bus<=4095) idleBus = bus;
@@ -125,6 +153,7 @@ function end(sendStop = true, reason = "停止驱动") {
   }
   generation++;
   pressed = null;
+  byId("clear-peak").disabled = peakKmh === null;
   clearTimeout(renewal);
   clearTimeout(watchdog);
   if (activeButton) activeButton.setAttribute("aria-pressed","false");
@@ -214,6 +243,7 @@ byId("connect").onclick = async () => {
 function begin(button, id) {
   if (phase !== "idle" || pressed !== null || !writer || document.hidden) return;
   pressed = id;
+  byId("clear-peak").disabled = true;
   cancelMeasurement();
   calibrate.disabled = true;
   activeButton = button;
