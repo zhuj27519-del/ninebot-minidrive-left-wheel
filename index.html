@@ -17,7 +17,10 @@ button{width:100%;border:0;border-radius:15px;font:650 20px system-ui;padding:12
 dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:#d1e1d9;border-radius:16px;overflow:hidden;margin:0}
 dl div{background:#fff;padding:7px 12px}dt,small,details{font-size:14px;color:#476054}
 dd{margin:0;font-size:18px;font-weight:650;font-variant-numeric:tabular-nums}
-.speed{background:#123e32;color:white;padding:12px}
+.speed{background:#123e32;color:white;padding:12px;color-scheme:dark}
+.speed dd{color:#fff;-webkit-text-fill-color:currentColor}
+#version{font-size:12px;color:#476054;font-weight:500}
+.speed dd[data-state]{font-size:17px;line-height:clamp(36px,10.32vw,48px);letter-spacing:0}
 .speed dt{color:#cce5da}.speed dd{font-size:clamp(30px,8.6vw,40px);line-height:1.2;letter-spacing:-.03em}
 .speed:first-child dd{color:#a2f4be}
 .freq{font-size:13px;font-weight:450;color:#52685e}
@@ -29,11 +32,11 @@ small,details{display:block;margin-top:10px}summary{cursor:pointer}
 #calibrate{padding:10px;font-size:17px;background:white;color:#19372d;border:1px solid #b6c6bb}
 #last-stop:empty{display:none}
 </style>
-<main><header><h1>小车蓝牙遥控</h1><button id="connect">连接小车</button></header>
+<main><header><h1>小车蓝牙遥控 <span id="version">正在加载</span></h1><button id="connect">连接小车</button></header>
 <p id="status" role="status">等待连接</p>
 <dl>
-<div class="speed"><dt>实时车速 · km/h</dt><dd id="speed">—</dd></div>
-<div class="speed"><dt>最高车速 · km/h</dt><dd id="peak">—</dd></div>
+<div class="speed"><dt>实时车速 · km/h</dt><dd id="speed" data-state>请联网刷新</dd></div>
+<div class="speed"><dt>最高车速 · km/h</dt><dd id="peak" data-state>请联网刷新</dd></div>
 <div><dt>左轮</dt><dd id="left">—</dd><dd class="freq" id="left-hz">—</dd></div>
 <div><dt>右轮 <span id="right-note">· 暂按 90 次/圈</span></dt><dd id="right">—</dd><dd class="freq" id="right-hz">—</dd></div>
 <div><dt>母线电压 · 较空载</dt><dd id="bus">—</dd></div>
@@ -53,4 +56,4 @@ small,details{display:block;margin-top:10px}summary{cursor:pointer}
 <button id="calibrate" disabled>开始计数</button>
 <small id="cal-result">连接后显示标定值。</small>
 </details><small id="offline"></small></main>
-<script src="control.js"></script></html>
+<script src="control.js?v=6"></script></html>

@@ -27,9 +27,14 @@ let counts = [0,0];
 const circumferenceM = Math.PI * 0.24;
 const edgesPerTurn = i => counts[i] || 90;
 let peakKmh = null;
+function speedField(id, value, message) {
+  const field = byId(id);
+  field.toggleAttribute("data-state", value === null);
+  field.textContent = value === null ? message : value.toFixed(2);
+}
 function resetPeak() {
   peakKmh = null;
-  byId("peak").textContent = "—";
+  speedField("peak",null,"等待驱动");
   byId("clear-peak").disabled = true;
 }
 byId("clear-peak").onclick = () => { if (pressed === null) resetPeak(); };
@@ -45,14 +50,16 @@ function showSpeed(word, driving) {
   });
   byId("right-note").textContent = counts[1] ? "" : "· 暂按 90 次/圈";
   if (rpm.includes(null)) {
-    byId("speed").textContent = "—";
+    speedField("speed",null,rpm.every(n => n===null) ? "等待两轮数据" :
+      (rpm[0]===null ? "等待左轮" : "等待右轮"));
+    if (driving && peakKmh === null) speedField("peak",null,"等待有效车速");
     return;
   }
   const kmh = (rpm[0]+rpm[1]) / 2 * circumferenceM * 60 / 1000;
-  byId("speed").textContent = kmh.toFixed(2);
+  speedField("speed",kmh);
   if (driving && (peakKmh === null || kmh > peakKmh)) {
     peakKmh = kmh;
-    byId("peak").textContent = kmh.toFixed(2);
+    speedField("peak",kmh);
   }
   byId("clear-peak").disabled = peakKmh === null || pressed !== null;
 }
@@ -81,7 +88,8 @@ function clearReadings() {
   clearTimeout(sampleTimer);
   cancelMeasurement();
   calibrate.disabled = true;
-  for (const id of ["speed","left","right","left-hz","right-hz","bus","current","pwm","board-stop"]) byId(id).textContent = "—";
+  speedField("speed",null,writer ? "遥测超时" : "等待连接");
+  for (const id of ["left","right","left-hz","right-hz","bus","current","pwm","board-stop"]) byId(id).textContent = "—";
 }
 calibrate.onclick = () => {
   if (!latest || pressed !== null) return;
@@ -230,6 +238,7 @@ byId("connect").onclick = async () => {
     await tx.startNotifications();
     writer = rx;
     loadCalibration();
+    speedField("speed",null,"等待读数");
     phase = "waiting";
     byId("stop").disabled = false;
     await write("LIVE");
@@ -294,6 +303,9 @@ setInterval(async () => {
   polling = true;
   try { await write("?"); } catch { say("车板状态未确认"); } finally { polling=false; }
 }, 900);
+if (byId("version")) byId("version").textContent = "V6";
+speedField("speed",null,"等待连接");
+resetPeak();
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").then(() => navigator.serviceWorker.ready)
     .then(() => { byId("offline").textContent="此页已缓存，可用同一地址离线打开。"; })
